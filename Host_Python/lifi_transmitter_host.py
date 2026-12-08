@@ -1,92 +1,74 @@
-import serial
-import time
+import argparse
 import os
+import serial
 
-# --- Settings ---
-SERIAL_PORT = 'COM14'  # Enter your serial port here (e.g., /dev/ttyUSB0 on Linux)
-BAUD_RATE = 115200
-CHUNK_SIZE = 64
-TIMEOUT = 30  # T seconds to wait for acknowledgment
-FileName = "text.txt"
-# --- Protocol codes ---
+# Protocol framing markers (must match STM32 Transmitter/Src/main.c)
 SOT_MSG = b"START"
 EOT_MSG = b"EXITTTTT"
-ACK_BYTE = b'\x06'
-NACK_BYTE = b'\x15'
+ACK_BYTE = b"\x06"
+NACK_BYTE = b"\x15"
 
-def send_file(ser, file_path):
-    """Sends the file in chunks and waits for acknowledgment."""
 
-    # 1. Check if file exists and get its size
+def send_file(ser, file_path, chunk_size=64):
+    """Send any binary file in chunks over UART to the STM32 Li-Fi transmitter using Stop-and-Wait ARQ."""
     if not os.path.exists(file_path):
         print(f"Error: File '{file_path}' not found.")
         return
+
     file_size = os.path.getsize(file_path)
-    print(f"Ready to send file: '{os.path.basename(file_path)}', Size: {file_size} bytes")
+    print(f"Ready to send '{os.path.basename(file_path)}' ({file_size} bytes)")
 
-    try:
-        # Open file in binary mode
-        with open(file_path, 'rb') as f:
+    with open(file_path, "rb") as f:
+        print("Sending START marker...")
+        ser.write(SOT_MSG)
+        ack = ser.read(1)
+        if ack != ACK_BYTE:
+            print(f"Error: Expected initial ACK (0x06) after START, received: {ack!r}")
+            return
 
-            # 2. Send Start Of Transmission (SOT) message
-            print("Sending START message...")
-            ser.write(SOT_MSG)
-            # Small delay for microcontroller processing
-            #time.sleep(0.1)
-            print("Waiting for initial ACK from receiver...")
+        bytes_sent = 0
+        chunk_idx = 0
+        while True:
+            chunk = f.read(chunk_size)
+            if not chunk:
+                break
+            chunk_idx += 1
+            ser.write(chunk)
             ack = ser.read(1)
-            if ack != ACK_BYTE:
-                print(f"Error: Did not receive initial ACK after START. Received: {ack}")
+            if ack == ACK_BYTE:
+                bytes_sent += len(chunk)
+                pct = (bytes_sent / file_size) * 100.0 if file_size > 0 else 100.0
+                print(f"Chunk {chunk_idx}: ACK received ({bytes_sent}/{file_size} bytes, {pct:.1f}%)")
+            else:
+                print(f"Error: Invalid ACK on chunk {chunk_idx}: {ack!r}")
                 return
-            print("Initial ACK received. Starting file transmission...")
-            # 3. Start sending chunks
-            bytes_sent = 0
-            while True:
-                chunk = f.read(CHUNK_SIZE)
-                if not chunk:
-                    # Entire file has been read
-                    break
 
-                # Send a chunk
-                print(f"Sending chunk {bytes_sent // CHUNK_SIZE + 1}...")
-                ser.write(chunk)
+        print("All chunks acknowledged. Sending EXITTTTT end marker...")
+        ser.write(EOT_MSG)
+        print("File transfer completed.")
 
-                # 4. Wait for acknowledgment (ACK)
-                ack = ser.read(1)  # Read one byte from microcontroller
 
-                if ack == ACK_BYTE:
-                    bytes_sent += len(chunk)
-                    progress = (bytes_sent / file_size) * 100
-                    print(f"ACK received. Progress: {progress:.2f}%")
-                else:
-                    # If acknowledgment is not received, stop the process
-                    print(f"Error: Invalid acknowledgment received. Byte: {ack}")
-                    # (In a more advanced protocol, we could resend the chunk)
-                    return
+def main():
+    parser = argparse.ArgumentParser(description="STM32 Li-Fi Stop-and-Wait ARQ binary file transmitter.")
+    parser.add_argument("--port", default="COM14", help="Serial port (e.g., COM14 on Windows or /dev/ttyUSB0 on Linux)")
+    parser.add_argument("--baud", type=int, default=115200, help="UART baud rate (default: 115200)")
+    parser.add_argument("--file", default="sample_payload.bin", help="Path to file to transmit")
+    parser.add_argument("--chunk-size", type=int, default=64, help="Payload bytes per optical frame (default: 64)")
+    parser.add_argument("--timeout", type=float, default=30.0, help="ACK timeout in seconds (default: 30)")
+    args = parser.parse_args()
 
-            # 5. Send End Of Transmission (EOT) message
-            print("All chunks sent. Sending END message...")
-            ser.write(EOT_MSG)
-            print("File transfer completed successfully.")
-
-    except Exception as e:
-        print(f"An error occurred during transmission: {e}")
-
-if __name__ == '__main__':
-    os.chdir(r"C:\Users\Mashadservice\Downloads\LIFI_PYTHON\LIFI_TX - python")
-    # File to be sent (create a sample file)
-    file_to_send = FileName
-    print(os.path.abspath(FileName))
-    # For testing, create a sample file with desired size
-    if not os.path.exists(file_to_send):
-        print(f"Creating sample file '{file_to_send}'...")
-        with open(file_to_send, 'wb') as f:
-            f.write(os.urandom(64))  # A 2KB random file
+    if not os.path.exists(args.file):
+        print(f"File '{args.file}' not found; creating a 64-byte random test payload...")
+        with open(args.file, "wb") as fh:
+            fh.write(os.urandom(64))
 
     try:
-        # Connect to serial port
-        with serial.Serial(SERIAL_PORT, BAUD_RATE, timeout=TIMEOUT) as ser:
-            print(f"Successfully connected to {ser.name}.")
-            send_file(ser, file_to_send)
-    except serial.SerialException as e:
-        print(f"Error opening serial port {SERIAL_PORT}: {e}")
+        with serial.Serial(args.port, args.baud, timeout=args.timeout) as ser:
+            print(f"Connected to {ser.name} at {args.baud} baud.")
+            send_file(ser, args.file, chunk_size=args.chunk_size)
+    except serial.SerialException as exc:
+        print(f"Serial port error on {args.port}: {exc}")
+
+
+if __name__ == "__main__":
+    main()

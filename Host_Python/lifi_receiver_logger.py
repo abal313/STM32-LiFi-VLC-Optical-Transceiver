@@ -1,116 +1,90 @@
-import serial
-import serial.tools.list_ports
+import argparse
 from datetime import datetime
 import os
+import serial
+import serial.tools.list_ports
 
-# ===== USER CONFIGURATION =====
-PORT = 'COM12'               # Serial port (e.g., '/dev/ttyUSB0' on Linux)
-BAUD_RATE = 115200          # Must match device settings
-TIMEOUT = 30               # Serial port timeout (seconds)
-OUTPUT_DIR = r"C:\Users\Mashadservice\Downloads\LIFI_PYTHON2"  # Raw string for Windows paths
-OUTPUT_FILE = 'output3.png'  # Output filename
-DEBUG = True                # Enable debug prints
-# =============================
 
 def list_serial_ports():
-    """List all available serial ports"""
     ports = serial.tools.list_ports.comports()
     if not ports:
-        print("⚠ No serial ports found!")
+        print("No serial ports detected.")
     else:
-        print("🔍 Available serial ports:")
+        print("Available serial ports:")
         for port in ports:
             print(f"  - {port.device}")
 
-def ensure_directory_exists(directory):
-    """Create directory if it doesn't exist"""
-    if not os.path.exists(directory):
-        os.makedirs(directory)
-        print(f"📁 Created directory: {directory}")
 
 def main():
-    print("\n=== UART Data Logger ===")
-    print(f"Port: {PORT} | Baud Rate: {BAUD_RATE}")
-    
-    # Ensure output directory exists
-    ensure_directory_exists(OUTPUT_DIR)
-    output_path = os.path.join(OUTPUT_DIR, OUTPUT_FILE)
-    print(f"📄 Output will be saved to: {output_path}")
-    
+    parser = argparse.ArgumentParser(description="STM32 Li-Fi UART binary file receiver and logger.")
+    parser.add_argument("--port", default="COM12", help="Serial port (e.g., COM12 or /dev/ttyUSB1)")
+    parser.add_argument("--baud", type=int, default=115200, help="UART baud rate (default: 115200)")
+    parser.add_argument("--output", default=os.path.join("received_files", "received_payload.bin"), help="Output file path")
+    parser.add_argument("--timeout", type=float, default=30.0, help="Serial timeout in seconds (default: 30)")
+    parser.add_argument("--list-ports", action="store_true", help="List available serial ports and exit")
+    args = parser.parse_args()
+
+    if args.list_ports:
+        list_serial_ports()
+        return
+
+    out_dir = os.path.dirname(os.path.abspath(args.output))
+    os.makedirs(out_dir, exist_ok=True)
+    print(f"Listening on {args.port} ({args.baud} baud) -> {args.output}")
     list_serial_ports()
 
+    ser = None
     try:
-        # Initialize serial connection
         ser = serial.Serial(
-            port=PORT,
-            baudrate=BAUD_RATE,
-            timeout=TIMEOUT,
+            port=args.port,
+            baudrate=args.baud,
+            timeout=args.timeout,
             parity=serial.PARITY_NONE,
             stopbits=serial.STOPBITS_ONE,
-            bytesize=serial.EIGHTBITS
+            bytesize=serial.EIGHTBITS,
         )
         ser.reset_input_buffer()
-        print(f"\n✅ Connected to {ser.name}")
-        print("⌛ Waiting for START...")
+        print("Waiting for START marker...")
 
-        # Protocol states
-        WAITING_FOR_START = 0
-        RECEIVING_DATA = 1
-        state = WAITING_FOR_START
-        
-        # Data storage
+        waiting_for_start = True
         data_buffer = bytearray()
-        packet_count = 0
         start_time = None
-        last_print_time = datetime.now()
+        last_status = datetime.now()
 
         while True:
-            # Read all available bytes without blocking
             if ser.in_waiting > 0:
                 chunk = ser.read(ser.in_waiting)
-                if DEBUG:
-                    #print(f"📥 Received {len(chunk)} bytes: {chunk.hex()}")
-                    print(f"📥 Received {len(chunk)} bytes.")
-                
                 data_buffer.extend(chunk)
-                
-                # Process buffer based on current state
-                if state == WAITING_FOR_START:
-                    if b'START' in data_buffer:
-                        start_idx = data_buffer.find(b'START')
-                        data_buffer = data_buffer[start_idx+5:]  # Remove START
-                        state = RECEIVING_DATA
-                        start_time = datetime.now()
-                        print("\n🚀 START detected! Begin data collection...")
-                
-                elif state == RECEIVING_DATA:
-                    if b'EXITTTTT' in data_buffer:
-                        end_idx = data_buffer.find(b'EXITTTTT')
-                        payload = data_buffer[:end_idx]
-                        
-                        # Save to file
-                        with open(output_path, 'wb') as f:
-                            f.write(payload)
-                        
-                        print(f"\n🛑 END detected! Saved {len(payload)} bytes to {output_path}")
-                        #print(f"\n🛑 END detected! Saved {217} bytes to {output_path}")
-                        if start_time:
-                            print(f"⏱ Total collection time: {datetime.now() - start_time}")
-                        break
-            
-            # Reduced frequency of waiting messages
-            elif state == RECEIVING_DATA and (datetime.now() - last_print_time).seconds >= 5:
-                print("⏳ Still waiting for more data or END marker...")
-                last_print_time = datetime.now()
+                print(f"Received {len(chunk)} bytes (buffer={len(data_buffer)} bytes)")
 
-    except serial.SerialException as e:
-        print(f"\n❌ Serial error: {e}")
+                if waiting_for_start:
+                    if b"START" in data_buffer:
+                        idx = data_buffer.find(b"START")
+                        data_buffer = data_buffer[idx + 5 :]
+                        waiting_for_start = False
+                        start_time = datetime.now()
+                        print("START marker detected; collecting binary payload...")
+                else:
+                    if b"EXITTTTT" in data_buffer:
+                        end_idx = data_buffer.find(b"EXITTTTT")
+                        payload = data_buffer[:end_idx]
+                        with open(args.output, "wb") as fh:
+                            fh.write(payload)
+                        elapsed = datetime.now() - start_time if start_time else None
+                        print(f"EXITTTTT detected. Saved {len(payload)} bytes to {args.output} (elapsed: {elapsed}).")
+                        break
+            elif not waiting_for_start and (datetime.now() - last_status).seconds >= 5:
+                print("Waiting for remaining frames or EXITTTTT end marker...")
+                last_status = datetime.now()
+    except serial.SerialException as exc:
+        print(f"Serial error: {exc}")
     except KeyboardInterrupt:
-        print("\n🔌 User interrupted the process")
+        print("Receiver interrupted by user.")
     finally:
-        if 'ser' in locals() and ser.is_open:
+        if ser is not None and ser.is_open:
             ser.close()
-            print("Port closed.")
+            print("Serial port closed.")
+
 
 if __name__ == "__main__":
     main()
