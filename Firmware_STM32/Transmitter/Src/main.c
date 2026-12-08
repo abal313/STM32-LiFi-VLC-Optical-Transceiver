@@ -48,7 +48,7 @@ DMA_HandleTypeDef hdma_usart1_rx;
 
 /* USER CODE BEGIN PV */
 // --- Li-Fi Transmission Buffers and State ---
-volatile char tx_message_buffer[RX_BUFFER_SIZE + 5];
+volatile char tx_message_buffer[RX_BUFFER_SIZE * 2 + 2];
 volatile int tx_message_len = 0;
 volatile int tx_byte_index = 0;
 volatile int tx_bit_index = 0;
@@ -370,7 +370,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
                     app_state = STATE_RECEIVING_DATA;
                     uint8_t ack_msg = ACK_BYTE;
                     HAL_UART_Transmit(&huart1, &ack_msg, 1, 100);
-                    HAL_UARTEx_ReceiveToIdle_DMA(&huart1, rx_buffer,2 * RX_BUFFER_SIZE);
+                    HAL_UARTEx_ReceiveToIdle_DMA(&huart1, rx_buffer, RX_BUFFER_SIZE);
                 }
                 else {
                     HAL_UARTEx_ReceiveToIdle_DMA(&huart1, rx_buffer, RX_BUFFER_SIZE);
@@ -378,9 +378,9 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
                 break;
 
             case STATE_RECEIVING_DATA:
-                if (Size == 4 && strncmp((char*)rx_buffer, "EXIT", 4) == 0)
+                if (Size == 8 && strncmp((char*)rx_buffer, "EXITTTTT", 8) == 0)
                 {
-										Lifi_SendMessage((uint8_t*)"EXIT", 4);  
+                    Lifi_SendMessage((uint8_t*)"EXITTTTT", 8);  
                     lifi_tx_completed = 0;
 										app_state = STATE_WAITING_FOR_START; 
                     HAL_UARTEx_ReceiveToIdle_DMA(&huart1, rx_buffer, RX_BUFFER_SIZE);
