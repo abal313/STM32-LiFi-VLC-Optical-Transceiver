@@ -1,7 +1,8 @@
 # File-Agnostic Li-Fi / Visible Light Communication (VLC) Telemetry System (OPA857 + STM32 + Python)
 
 **Author:** Abolfazl Alizadeh (*Optical Communications Laboratory, Ferdowsi University of Mashhad*)  
-**Associated Manuscript:** *"Low-cost Li-Fi telemetry system for IoT using an OPA857 analogue front-end and an STM32 microcontroller"* (Submitted to *Microprocessors and Microsystems*, Elsevier)
+
+> **Context:** Open-source optoelectronic hardware & STM32F103 firmware testbed developed in the Optical Communications Laboratory (FUM) and during a 300-hour industrial internship at Ghavam Gostar Shargh Group (Outstanding Intern of the Year, AY 2024–2025). The follow-up flicker-robust receiver analysis is under review at *International Journal of Communication Systems* (Wiley, SCIE Q2; see [`vlc-ook-adaptive-threshold`](https://github.com/abal313/vlc-ook-adaptive-threshold)).
 
 ---
 
